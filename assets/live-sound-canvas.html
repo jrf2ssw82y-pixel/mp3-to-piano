@@ -1,0 +1,1426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>声动无限画布 · Live Sound Canvas</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#05060a; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color:#1a1a1a;
+    -webkit-font-smoothing:antialiased;
+  }
+  #stage { position:fixed; inset:0; }
+  canvas { display:block; width:100%; height:100%; }
+
+  /* ---------- 通用面板：浅色毛玻璃 + 深色字，保证任何画面下都可读 ---------- */
+  .panel {
+    position:fixed; z-index:20;
+    background:rgba(255,255,255,0.93);
+    backdrop-filter:blur(14px) saturate(140%);
+    -webkit-backdrop-filter:blur(14px) saturate(140%);
+    border:1px solid rgba(0,0,0,0.10);
+    border-radius:14px;
+    box-shadow:0 10px 40px rgba(0,0,0,0.35);
+    color:#1a1a1a;
+  }
+
+  /* ---------- 左下 HUD：实时信号 ---------- */
+  #hud {
+    left:18px; bottom:18px; padding:12px 14px; min-width:216px;
+    font-size:11px; letter-spacing:.02em; opacity:0; transition:opacity .4s;
+  }
+  #hud.show { opacity:1; }
+  #hud .row { display:flex; align-items:center; gap:8px; margin:5px 0; }
+  #hud .lab { width:44px; color:#5a6472; font-size:10px; }
+  #hud .bar { flex:1; height:7px; border-radius:4px; background:#e6e9ef; overflow:hidden; }
+  #hud .fill { height:100%; width:0%; border-radius:4px; transition:width .05s linear; }
+  #hud .f-vol  { background:linear-gradient(90deg,#2b8cff,#00d4ff); }
+  #hud .f-bass { background:linear-gradient(90deg,#ff5b7f,#ff9d3d); }
+  #hud .f-mid  { background:linear-gradient(90deg,#7c5cff,#ff5bd0); }
+  #hud .f-treb { background:linear-gradient(90deg,#00c9a7,#a8ff60); }
+  #hud .val { width:56px; text-align:right; font-variant-numeric:tabular-nums;
+              font-weight:600; color:#1a1a1a; font-size:11px; }
+  #hud .note { font-size:20px; font-weight:700; letter-spacing:.04em; color:#111; }
+  #hud .sub  { font-size:10px; color:#6b7382; margin-top:2px; }
+  #hud hr { border:0; border-top:1px solid #e6e9ef; margin:9px 0 7px; }
+
+  /* ---------- 右侧控制台 ---------- */
+  #ui { right:18px; top:18px; width:288px; padding:16px 16px 14px;
+        max-height:calc(100vh - 36px); overflow-y:auto; }
+  #ui h1 { font-size:14px; font-weight:700; letter-spacing:.01em; }
+  #ui .tag { font-size:10px; color:#6b7382; margin-top:3px; line-height:1.5; }
+  #ui .sec { margin-top:14px; }
+  #ui .sec > .t { font-size:10px; font-weight:700; color:#5a6472;
+                  text-transform:uppercase; letter-spacing:.08em; margin-bottom:7px; }
+
+  .btn {
+    display:block; width:100%; padding:8px 10px; margin:5px 0;
+    border:1px solid #d6dae2; border-radius:9px; background:#fff;
+    color:#1a1a1a; font-size:12px; font-family:inherit; cursor:pointer;
+    text-align:left; transition:.14s;
+  }
+  .btn:hover { background:#f2f5fa; border-color:#b9c0cc; }
+  .btn.primary { background:#111827; color:#fff; border-color:#111827; text-align:center; font-weight:600; }
+  .btn.primary:hover { background:#1f2937; }
+  .btn.on { background:#e8f0ff; border-color:#3b82f6; color:#1d4ed8; font-weight:600; }
+  .btn .k { float:right; color:#98a1b0; font-size:10px; font-weight:500; }
+
+  .grid4 { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .grid4 .btn { margin:0; text-align:center; padding:9px 6px; font-size:11.5px; }
+
+  .slider { margin:9px 0 3px; }
+  .slider .lab { display:flex; justify-content:space-between;
+                 font-size:10.5px; color:#5a6472; margin-bottom:5px; }
+  .slider .lab b { color:#1a1a1a; font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; height:4px; -webkit-appearance:none; appearance:none;
+                      background:#dfe3ea; border-radius:3px; outline:none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:15px; height:15px;
+      border-radius:50%; background:#111827; cursor:pointer; border:2px solid #fff;
+      box-shadow:0 1px 5px rgba(0,0,0,.3); }
+  input[type=range]::-moz-range-thumb { width:13px; height:13px; border-radius:50%;
+      background:#111827; cursor:pointer; border:2px solid #fff; }
+
+  #ui .hint { font-size:10px; color:#8b93a1; line-height:1.6; margin-top:10px;
+              padding-top:10px; border-top:1px solid #eceef3; }
+
+  /* ---------- 顶部风格名（切换时闪现） ---------- */
+  #title {
+    position:fixed; left:50%; top:34px; transform:translateX(-50%);
+    z-index:19; text-align:center; pointer-events:none;
+    opacity:0; transition:opacity .5s;
+  }
+  #title.show { opacity:1; }
+  #title .n { font-size:26px; font-weight:700; color:#fff; letter-spacing:.22em;
+              text-shadow:0 2px 30px rgba(0,0,0,.9), 0 0 60px rgba(120,200,255,.55); }
+  #title .d { font-size:10.5px; color:rgba(255,255,255,.72); letter-spacing:.34em;
+              margin-top:7px; text-shadow:0 1px 12px rgba(0,0,0,.9); }
+
+  /* ---------- 小说文字层 ---------- */
+  #novel {
+    position:fixed; left:50%; bottom:15%; transform:translateX(-50%);
+    z-index:18; width:min(760px, 80vw); text-align:center; pointer-events:none;
+  }
+  #novel .line {
+    font-family:"Songti SC","SimSun",Georgia,serif;
+    font-size:clamp(17px, 2.1vw, 27px); line-height:1.95; color:#fff;
+    text-shadow:0 2px 26px rgba(0,0,0,.95), 0 0 60px rgba(0,0,0,.7);
+    opacity:0; transition:opacity 1.1s ease;
+  }
+  #novel .line.in { opacity:.94; }
+
+  /* ---------- 提示条 ---------- */
+  #toast {
+    position:fixed; left:50%; bottom:36px; transform:translateX(-50%) translateY(14px);
+    z-index:40; padding:9px 18px; border-radius:10px;
+    background:rgba(17,24,39,.94); color:#fff; font-size:12px;
+    opacity:0; transition:.3s; pointer-events:none; max-width:80vw; text-align:center;
+  }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* ---------- 拖放遮罩 ---------- */
+  #drop {
+    position:fixed; inset:0; z-index:50; display:none;
+    background:rgba(10,20,40,.72); backdrop-filter:blur(6px);
+    align-items:center; justify-content:center;
+  }
+  #drop.show { display:flex; }
+  #drop .box { padding:34px 52px; border:2px dashed rgba(255,255,255,.6);
+               border-radius:18px; color:#fff; font-size:15px; letter-spacing:.05em; }
+
+  /* ---------- 启动引导 ---------- */
+  #gate {
+    position:fixed; inset:0; z-index:60; display:flex;
+    align-items:center; justify-content:center;
+    background:radial-gradient(ellipse at 50% 45%, #131a2e 0%, #05060a 70%);
+  }
+  #gate .card {
+    text-align:center; padding:44px 46px; max-width:520px;
+    background:rgba(255,255,255,0.95); border-radius:20px;
+    box-shadow:0 30px 90px rgba(0,0,0,.6);
+  }
+  #gate .big { font-size:27px; font-weight:800; letter-spacing:.05em; color:#0f172a; }
+  #gate .sml { font-size:12.5px; color:#5a6472; margin-top:10px; line-height:1.85; }
+  #gate .btns { margin-top:26px; display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  #gate .btns .btn { width:auto; padding:11px 22px; text-align:center; }
+  #gate .fine { font-size:10.5px; color:#98a1b0; margin-top:18px; line-height:1.7; }
+
+  .hidden { display:none !important; }
+  ::-webkit-scrollbar { width:7px; }
+  ::-webkit-scrollbar-thumb { background:#cfd5de; border-radius:4px; }
+</style>
+</head>
+<body>
+
+<div id="stage"><canvas id="c"></canvas></div>
+
+<div id="title"><div class="n"></div><div class="d"></div></div>
+<div id="novel"><div class="line"></div></div>
+
+<!-- 左下：实时信号 HUD -->
+<div id="hud" class="panel">
+  <div style="display:flex;align-items:baseline;gap:9px;">
+    <div class="note" id="hNote">—</div>
+    <div class="sub" id="hHz">等待声音</div>
+  </div>
+  <hr>
+  <div class="row"><span class="lab">音量</span><span class="bar"><i class="fill f-vol"  id="bVol"></i></span><span class="val" id="vVol">0</span></div>
+  <div class="row"><span class="lab">低频</span><span class="bar"><i class="fill f-bass" id="bBass"></i></span><span class="val" id="vBass">0</span></div>
+  <div class="row"><span class="lab">中频</span><span class="bar"><i class="fill f-mid"  id="bMid"></i></span><span class="val" id="vMid">0</span></div>
+  <div class="row"><span class="lab">高频</span><span class="bar"><i class="fill f-treb" id="bTre"></i></span><span class="val" id="vTre">0</span></div>
+</div>
+
+<!-- 右侧：控制台 -->
+<div id="ui" class="panel">
+  <h1>声动无限画布</h1>
+  <div class="tag">音量 · 音高 · 频谱 → 三路信号驱动画面<br>安静时由噪声场接管，永不重复、永不静止</div>
+
+  <div class="sec">
+    <div class="t">音源</div>
+    <button class="btn primary" id="bMic">🎤 开启麦克风</button>
+    <button class="btn" id="bFile">🎵 选择音频文件</button>
+    <button class="btn" id="bDemo">🎹 载入示例钢琴曲</button>
+    <button class="btn" id="bStop">⏹ 停止当前音源</button>
+  </div>
+
+  <div class="sec">
+    <div class="t">视觉风格</div>
+    <div class="grid4">
+      <button class="btn sbtn" data-i="0">赛博霓虹<span class="k">1</span></button>
+      <button class="btn sbtn" data-i="1">极限运动<span class="k">2</span></button>
+      <button class="btn sbtn" data-i="2">神之视线<span class="k">3</span></button>
+      <button class="btn sbtn" data-i="3">宇宙星河<span class="k">4</span></button>
+    </div>
+    <button class="btn" id="bAuto" style="margin-top:6px;text-align:center;">🔄 自动巡演：关<span class="k">A</span></button>
+  </div>
+
+  <div class="sec">
+    <div class="t">响应调校</div>
+    <div class="slider"><div class="lab"><span>灵敏度</span><b id="lGain">1.00×</b></div>
+      <input type="range" id="rGain" min="0.3" max="3.5" step="0.05" value="1"></div>
+    <div class="slider"><div class="lab"><span>运动平滑</span><b id="lSmooth">0.55</b></div>
+      <input type="range" id="rSmooth" min="0.05" max="0.95" step="0.05" value="0.55"></div>
+    <div class="slider"><div class="lab"><span>辉光强度</span><b id="lGlow">1.00</b></div>
+      <input type="range" id="rGlow" min="0" max="2" step="0.05" value="1"></div>
+    <div class="slider"><div class="lab"><span>粒子密度</span><b id="lDens">1.00</b></div>
+      <input type="range" id="rDens" min="0.3" max="1.8" step="0.05" value="1"></div>
+  </div>
+
+  <div class="sec">
+    <div class="t">叠加层</div>
+    <button class="btn" id="bNovel">📖 导入小说（.txt）</button>
+    <button class="btn" id="bImg">🖼 背景图（拖入图片亦可）</button>
+    <button class="btn" id="bClearImg">✕ 清除背景图</button>
+  </div>
+
+  <div class="sec">
+    <div class="t">视图</div>
+    <button class="btn" id="bFull">⛶ 全屏<span class="k">F</span></button>
+    <button class="btn" id="bHideUI">👁 隐藏界面<span class="k">H</span></button>
+    <button class="btn" id="bShot">📷 保存当前帧 PNG</button>
+  </div>
+
+  <div class="hint">
+    快捷键 1-4 切风格 · A 自动巡演 · F 全屏 · H 隐藏界面 · N 下一句 · 空格 冻结演化<br>
+    没有麦克风也能用：选「示例钢琴曲」，或直接拖一个 MP3 到页面。
+  </div>
+</div>
+
+<div id="toast"></div>
+<div id="drop"><div class="box">松手即载入：音频 / 图片 / 小说 txt</div></div>
+
+<div id="gate">
+  <div class="card">
+    <div class="big">用声音作画的活体屏保</div>
+    <div class="sml">
+      说话、唱歌、弹琴、放歌 —— 画面都会跟着你的声音长出来。<br>
+      安静下来，它也不会停：噪声场会接管，缓慢演化，永不停歇。
+    </div>
+    <div class="btns">
+      <button class="btn primary" id="gMic">🎤 用麦克风开始</button>
+      <button class="btn" id="gDemo">🎹 先放首钢琴曲看看</button>
+    </div>
+    <div class="fine">
+      麦克风仅在本地浏览器内处理，不上传、不录音、不联网。<br>
+      若浏览器拦截麦克风，请用 <b>localhost</b> 或 <b>https</b> 访问本页面。
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   声动无限画布 / Live Sound Canvas
+   单文件 · 零依赖 · 麦克风 / 音频文件 双输入实时驱动
+   信号：音量 RMS · 基频音高 ACF · 频谱能量(低/中/高) · 节拍冲击
+   ===================================================================== */
+
+/* ---------------------- 0. 基础数学与噪声 ---------------------- */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const lerp  = (a, b, t) => a + (b - a) * t;
+const smoothstep = t => t * t * (3 - 2 * t);
+
+// 包络：起快落慢，声音天然就是这个形状
+function env(cur, target, atk, rel, dt) {
+  const k = target > cur ? atk : rel;
+  return cur + (target - cur) * (1 - Math.exp(-dt / Math.max(1e-4, k)));
+}
+
+// 确定性 value noise（保证"永不重复"里有一致的演化基底）
+function hash2(x, y) {
+  let h = x * 374761393 + y * 668265263;
+  h = (h ^ (h >> 13)) * 1274126177;
+  return ((h ^ (h >> 16)) & 0x7fffffff) / 0x7fffffff;
+}
+function noise2(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = smoothstep(xf), v = smoothstep(yf);
+  const a = hash2(xi, yi),     b = hash2(xi + 1, yi);
+  const c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+  return lerp(lerp(a, b, u), lerp(c, d, u), v);
+}
+function fbm(x, y, oct) {
+  let s = 0, amp = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < (oct || 4); i++) { s += amp * noise2(x * f, y * f); norm += amp; amp *= 0.5; f *= 2.03; }
+  return s / norm;
+}
+// 可复现随机
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return function () { a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+/* ---------------------- 1. 音频引擎 ---------------------- */
+const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+const Audio = {
+  ctx: null, analyser: null, src: null, mediaEl: null, stream: null,
+  // 与 fftSize=4096 对应（frequencyBinCount=2048）；直接初始化，
+  // 避免未开音源时 update 拿到 null 缓冲
+  freq: new Uint8Array(2048), time: new Float32Array(4096), ds: new Float32Array(1024), sr: 48000,
+  mode: 'none',           // none | mic | file
+  // 输出特征
+  vol: 0, volS: 0, bass: 0, mid: 0, treb: 0, energy: 0,
+  pitchHz: 0, pitchNorm: 0.35, note: '—', clarity: 0,
+  beat: false, pulse: 0, voice: 0,
+  _bassAvg: 0, _lastBeat: -1,
+
+  ensure() {
+    if (this.ctx) return this.ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AC();
+    this.analyser = this.ctx.createAnalyser();
+    // 4096：低音需要更长窗口（~85ms）才能稳定锁住 70Hz 的周期
+    this.analyser.fftSize = 4096;
+    this.analyser.smoothingTimeConstant = 0.72;
+    this.freq = new Uint8Array(this.analyser.frequencyBinCount); // 1024
+    this.time = new Float32Array(this.analyser.fftSize);         // 2048
+    this.sr = this.ctx.sampleRate;
+    this.ds = new Float32Array(1024);
+    return this.ctx;
+  },
+
+  async useMic() {
+    this.ensure();
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    this.stopSource();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    this.stream = stream;
+    this.src = this.ctx.createMediaStreamSource(stream);
+    this.src.connect(this.analyser);      // 不连 destination，避免啸叫
+    this.mode = 'mic';
+  },
+
+  async useFile(url, label) {
+    this.ensure();
+    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    this.stopSource();
+    const el = new window.Audio(url);
+    el.loop = true; el.crossOrigin = 'anonymous';
+    this.mediaEl = el;
+    this.src = this.ctx.createMediaElementSource(el);
+    this.src.connect(this.analyser);
+    this.analyser.connect(this.ctx.destination);  // 文件需要听得见
+    await el.play();
+    this.mode = 'file';
+    return label;
+  },
+
+  stopSource() {
+    try { if (this.mediaEl) { this.mediaEl.pause(); this.mediaEl.src = ''; } } catch (e) {}
+    try { if (this.stream) this.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    try { if (this.src) this.src.disconnect(); } catch (e) {}
+    try { if (this.analyser) this.analyser.disconnect(); } catch (e) {}
+    this.src = null; this.mediaEl = null; this.stream = null; this.mode = 'none';
+  },
+
+  /* 自相关测基频：先降到 ~12kHz 再算，控制每帧开销 */
+  detectPitch() {
+    // 降到 ~24kHz 再做自相关：既能摸到 4000Hz（钢琴高音区），
+    // 又保证 70Hz 低音在一个窗口里还有 6 个完整周期
+    const t = this.time, N = t.length;
+    const step = Math.max(1, Math.round(this.sr / 24000));
+    const M = Math.min(1024, Math.floor(N / step));
+    const d = this.ds;
+    for (let i = 0; i < M; i++) {
+      let s = 0; const b = i * step;
+      for (let j = 0; j < step; j++) s += t[b + j];
+      d[i] = s / step;
+    }
+    let mean = 0; for (let i = 0; i < M; i++) mean += d[i]; mean /= M;
+    for (let i = 0; i < M; i++) d[i] -= mean;
+
+    const srD = this.sr / step;
+    const minLag = Math.max(2, Math.floor(srD / 4000));   // 最高约 4000Hz（覆盖到 C8 附近）
+    const maxLag = Math.min(M - 1, Math.floor(srD / 70)); // 最低 70Hz
+    if (maxLag <= minLag) return 0;
+
+    // 归一化自相关
+    let e0 = 0; for (let i = 0; i < M; i++) e0 += d[i] * d[i];
+    if (e0 < 1e-7) return 0;
+
+    let bestLag = -1, bestVal = 0;
+    let prev = 1e9, rising = false;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let s = 0;
+      for (let i = 0; i < M - lag; i++) s += d[i] * d[i + lag];
+      const v = s / e0;                 // 归一化自相关：峰值 1 = 完美周期
+      if (!rising && v > prev) rising = true;              // 跳过 lag=0 附近的下降沿
+      if (rising && v > bestVal) { bestVal = v; bestLag = lag; }
+      prev = v;
+    }
+    if (bestLag < 0 || bestVal < 0.32) return 0;
+
+    // 八度校正：纯高音的 1/2、1/3、1/4 周期同样高度相关，
+    // 若更短周期的相关值足够接近，说明真实基频更高，否则整体会塌掉一个八度
+    for (let k = 2; k <= 4; k++) {
+      const cand = Math.round(bestLag / k);
+      if (cand < minLag) break;
+      const v = this._acf(d, M, cand) / e0;
+      if (v > bestVal * 0.90) { bestLag = cand; bestVal = v; break; }
+    }
+    // 抛物线插值细化
+    const y0 = this._acf(d, M, bestLag - 1), y1 = this._acf(d, M, bestLag), y2 = this._acf(d, M, bestLag + 1);
+    let denom = (y0 - 2 * y1 + y2);
+    let shift = denom !== 0 ? (0.5 * (y0 - y2) / denom) : 0;
+    if (!isFinite(shift) || Math.abs(shift) > 1) shift = 0;
+    const f = srD / (bestLag + shift);
+    return (f > 60 && f < 4200) ? f : 0;   // 与 minLag 的上限保持一致
+  },
+  _acf(d, M, lag) {
+    if (lag < 1 || lag >= M) return 0;
+    let s = 0; for (let i = 0; i < M - lag; i++) s += d[i] * d[i + lag];
+    return s;
+  },
+
+  /* 每帧更新全部特征 */
+  update(t, dt, gain, smooth) {
+    const A = this.analyser;
+    if (!A || this.mode === 'none') {
+      // 无音源：全部靠噪声场驱动（安静时也在演化）
+      this.vol = 0; this.volS = 0; this.bass = 0; this.mid = 0; this.treb = 0;
+      this.beat = false; this.voice = 0;
+      this.pulse = Math.max(0, this.pulse - dt * 2.2);
+      this.pitchHz = 0; this.note = '—';
+      return;
+    }
+    A.getByteFrequencyData(this.freq);
+    A.getFloatTimeDomainData(this.time);
+
+    // 音量 RMS
+    let rms = 0;
+    for (let i = 0; i < this.time.length; i++) rms += this.time[i] * this.time[i];
+    rms = Math.sqrt(rms / this.time.length);
+    const volRaw = clamp(rms * 4.2 * gain, 0, 1);
+
+    // 分频段能量（按 bin 索引，sr/2 对应 binCount）
+    const nyq = this.sr / 2, bins = this.freq.length;
+    const idx = f => clamp(Math.round(f / nyq * bins), 0, bins - 1);
+    const band = (f0, f1) => {
+      const a = idx(f0), b = idx(f1); let s = 0, n = 0;
+      for (let i = a; i <= b; i++) { s += this.freq[i]; n++; }
+      return n ? (s / n) / 255 : 0;
+    };
+    const bRaw = clamp(band(30, 240) * 1.18 * gain, 0, 1);
+    const mRaw = clamp(band(240, 2000) * 1.35 * gain, 0, 1);
+    const tRaw = clamp(band(2000, 9000) * 2.1 * gain, 0, 1);
+
+    // 平滑系数：attack 快、release 慢
+    const atk = 0.035, rel = 0.10 + smooth * 0.55;
+    this.vol  = env(this.vol,  volRaw, atk, rel, dt);
+    this.bass = env(this.bass, bRaw,   atk, rel * 1.15, dt);
+    this.mid  = env(this.mid,  mRaw,   atk, rel * 1.15, dt);
+    this.treb = env(this.treb, tRaw,   atk, rel * 1.15, dt);
+    this.volS = this.vol;
+    this.energy = clamp(this.bass * 0.45 + this.mid * 0.35 + this.treb * 0.20, 0, 1);
+    this.voice = clamp(this.vol * 3.4, 0, 1);
+
+    // 音高
+    const f = this.detectPitch();
+    if (f > 0) {
+      this.pitchHz = f;
+      const midi = 69 + 12 * Math.log2(f / 440);
+      const r = Math.round(midi);
+      this.note = NOTES[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1);
+      const pn = clamp((Math.log2(f / 80) / Math.log2(4000 / 80)), 0, 1);
+      this.pitchNorm = lerp(this.pitchNorm, pn, 1 - Math.exp(-dt / (0.06 + smooth * 0.30)));
+      this.clarity = 1;
+    } else {
+      this.clarity = Math.max(0, this.clarity - dt * 3);
+    }
+
+    // 节拍：低频能量突破移动均值
+    this._bassAvg = lerp(this._bassAvg, bRaw, 1 - Math.exp(-dt / 0.42));
+    this.beat = false;
+    if (bRaw > this._bassAvg * 1.32 + 0.045 && t - this._lastBeat > 0.16 && this.voice > 0.12) {
+      this.beat = true; this._lastBeat = t; this.pulse = 1;
+    }
+    this.pulse = Math.max(0, this.pulse - dt * 2.6);
+  }
+};
+
+/* ---------------------- 2. 画布与全局状态 ---------------------- */
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d', { alpha: false });
+let W = 0, H = 0, DPR = 1;
+let bgImg = null;                       // 背景图（可选）
+const G = { gain: 1, smooth: 0.55, glow: 1, dens: 1, frozen: false, auto: false, autoT: 0 };
+// 帧率自适应：掉帧时自动降密度保流畅，回升后缓慢恢复，弱机也不至于卡成幻灯片
+let perfDens = 1;
+const dens = () => G.dens * perfDens;
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = Math.floor(window.innerWidth);
+  H = Math.floor(window.innerHeight);
+  cv.width = Math.floor(W * DPR);
+  cv.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  SCENES.forEach(s => s.resize && s.resize(W, H));
+}
+window.addEventListener('resize', resize);
+
+/* ---------- 绘制工具 ---------- */
+function glowLine(pts, color, width, blur, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.strokeStyle = color; ctx.lineWidth = width;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.shadowColor = color; ctx.shadowBlur = blur * G.glow;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke();
+  ctx.restore();
+}
+// 廉价霓虹：双描边模拟辉光。shadowBlur 很贵，只留给少量重点元素；
+// 网格/地形这类几十上百条的重复线条一律走这里，帧率能差一倍以上。
+function neonLine(pts, color, w, alpha, spread) {
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const s = spread === undefined ? 3.2 : spread;
+  ctx.globalAlpha = (alpha === undefined ? 1 : alpha) * 0.16 * G.glow;
+  ctx.lineWidth = w * s;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke();
+  ctx.globalAlpha = (alpha === undefined ? 1 : alpha);
+  ctx.lineWidth = w;
+  ctx.stroke();
+  ctx.restore();
+}
+function radial(x, y, r, colorInner, colorOuter) {
+  if (r <= 0.5) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, colorInner); g.addColorStop(1, colorOuter || 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+}
+function bgGradient(stops, y0, y1) {
+  const g = ctx.createLinearGradient(0, y0 === undefined ? 0 : y0, 0, y1 === undefined ? H : y1);
+  stops.forEach(s => g.addColorStop(s[0], s[1]));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function drawBg(mode, alpha) {
+  if (!bgImg) return;
+  ctx.save();
+  ctx.globalCompositeOperation = mode || 'screen';
+  ctx.globalAlpha = alpha === undefined ? 0.30 : alpha;
+  const s = 1.06 + 0.04 * Math.sin(performance.now() / 9000);
+  const iw = bgImg.width, ih = bgImg.height;
+  const sc = Math.max(W / iw, H / ih) * s;
+  const dw = iw * sc, dh = ih * sc;
+  ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  ctx.restore();
+}
+// 后处理：暗角 + 细颗粒
+function postFX(vig, grain) {
+  if (vig) {
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.16, W / 2, H / 2, Math.max(W, H) * 0.78);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,' + vig + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  if (grain > 0) {
+    ctx.save(); ctx.globalAlpha = grain; ctx.globalCompositeOperation = 'overlay';
+    const n = clamp(Math.round(W * H / 2600), 180, 620);
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = (i & 1) ? '#fff' : '#000';
+      ctx.fillRect(Math.random() * W, Math.random() * H, 1.4, 1.4);
+    }
+    ctx.restore();
+  }
+}
+
+/* ======================= 场景 1：赛博霓虹 ======================= */
+const Cyber = {
+  name: '赛博霓虹', sub: 'CYBER NEON GRID',
+  dust: [], towers: [], waves: [], glitch: 0, z: 0,
+  resize(w, h) {
+    const rnd = mulberry(20260731);
+    this.dust = [];
+    for (let i = 0; i < 190; i++)
+      this.dust.push({ x: rnd(), y: rnd(), s: 0.4 + rnd() * 1.8, sp: 0.006 + rnd() * 0.03, h: rnd() });
+    this.towers = [];
+    for (let i = 0; i < 46; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      this.towers.push({ side, off: 0.06 + rnd() * 0.40, w: 0.03 + rnd() * 0.07,
+                         hgt: 0.06 + rnd() * 0.30, hue: rnd(), seed: rnd() * 100 });
+    }
+    this.waves = [];
+  },
+  frame(t, dt, F) {
+    const hz = H * (0.56 + F.pitchNorm * 0.10);          // 地平线随音高升降
+    bgGradient([[0, '#08030f'], [0.42, '#1a0733'], [0.62, '#3d0d4e'], [1, '#07020c']]);
+
+    // 落日
+    const sunR = Math.min(W, H) * (0.13 + F.bass * 0.075 + F.drive * 0.03);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    radial(W / 2, hz, sunR * 2.5, 'rgba(255,60,140,0.20)', 'rgba(255,60,140,0)');
+    const sg = ctx.createLinearGradient(0, hz - sunR, 0, hz + sunR * 0.3);
+    sg.addColorStop(0, 'rgba(255,232,120,0.95)');
+    sg.addColorStop(0.45, 'rgba(255,110,60,0.9)');
+    sg.addColorStop(1, 'rgba(190,30,120,0.75)');
+    ctx.fillStyle = sg;
+    ctx.beginPath(); ctx.arc(W / 2, hz, sunR, Math.PI, TAU); ctx.fill();
+    // 落日扫描条
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(10,3,20,0.85)';
+    for (let i = 0; i < 9; i++) {
+      const yy = hz - sunR * 0.92 + i * (sunR * 0.20) + (t * 14 % (sunR * 0.2));
+      ctx.fillRect(W / 2 - sunR * 1.1, yy, sunR * 2.2, sunR * (0.028 + i * 0.011));
+    }
+    ctx.restore();
+
+    // 远景楼群
+    const hueBase = 190 + F.pitchNorm * 150;
+    this.towers.forEach((tw, i) => {
+      const px = W / 2 + tw.side * (W * tw.off) * (0.55 + F.pitchNorm * 0.5);
+      const ph = H * tw.hgt * (0.75 + F.bass * 0.55 + noise2(tw.seed, t * 0.22) * 0.35);
+      const pw = W * tw.w;
+      const hue = (hueBase + tw.hue * 130) % 360;
+      ctx.fillStyle = 'rgba(8,4,18,0.92)';
+      ctx.fillRect(px - pw / 2, hz - ph, pw, ph);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'hsla(' + hue + ',100%,' + (58 + F.treb * 22) + '%,' + (0.55 + F.drive * 0.42) + ')';
+      ctx.lineWidth = 1.4; ctx.shadowColor = 'hsl(' + hue + ',100%,60%)'; ctx.shadowBlur = 13 * G.glow;
+      ctx.strokeRect(px - pw / 2, hz - ph, pw, ph);
+      // 窗户
+      const rows = Math.max(2, Math.floor(ph / 13));
+      ctx.shadowBlur = 0;
+      for (let r = 0; r < rows; r += 2) {
+        for (let cI = 0; cI < 3; cI++) {
+          const on = noise2(tw.seed * 7 + cI, r * 3.3 + Math.floor(t * 0.7)) > 0.55;
+          if (!on) continue;
+          ctx.fillStyle = 'hsla(' + hue + ',100%,72%,' + (0.25 + F.drive * 0.55) + ')';
+          ctx.fillRect(px - pw / 2 + 3 + cI * (pw - 6) / 3, hz - ph + 5 + r * 13, pw / 5, 5);
+        }
+      }
+      ctx.restore();
+    });
+
+    // 透视地面网格
+    this.z += dt * (0.22 + F.drive * 2.6 + F.bass * 1.1);
+    const gAlpha = 0.30 + F.drive * 0.55;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // 横线
+    for (let i = 0; i < 26; i++) {
+      const f = (i + (this.z % 1)) / 26;
+      const zz = 1 / (0.02 + f * f * 1.55);
+      const y = hz + zz * 6.5;
+      if (y > H + 40) continue;
+      const a = gAlpha * (1 - f * 0.85) * clamp((y - hz) / 30, 0, 1);
+      neonLine([[0, y], [W, y]], 'hsla(' + (185 + F.pitchNorm * 90) + ',100%,62%,' + a + ')',
+               1 + (1 - f) * 1.8, 1);
+    }
+    // 纵线（放射到消失点）
+    const vn = 26;
+    for (let i = -vn; i <= vn; i++) {
+      const xEnd = W / 2 + i * (W / vn) * 1.15;
+      neonLine([[W / 2, hz], [xEnd, H + 60]],
+               'hsla(' + (300 + F.pitchNorm * 60) + ',100%,66%,' + (gAlpha * 0.62) + ')',
+               1.1, 1);
+    }
+    ctx.restore();
+
+    // 节拍冲击波：从地平线扩散的环
+    if (F.beat) this.waves.push({ t: 0 });
+    this.waves = this.waves.filter(w => (w.t += dt) < 1.5);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    this.waves.forEach(w => {
+      const p = w.t / 1.5, y = hz + p * (H - hz) * 1.05;
+      glowLine([[0, y], [W, y]], 'rgba(255,120,220,' + (0.55 * (1 - p)) + ')', 2.5, 22, 1);
+    });
+    ctx.restore();
+
+    // 霓虹浮尘
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const nd = Math.floor(this.dust.length * dens());
+    for (let i = 0; i < nd; i++) {
+      const d = this.dust[i];
+      d.y -= d.sp * (0.35 + F.drive * 3.4);
+      if (d.y < -0.02) { d.y = 1.02; d.x = Math.random(); }
+      const x = (d.x * W + Math.sin((t + d.h * 9) * 0.6) * 22 * (0.3 + F.mid)) % W;
+      const y = d.y * H;
+      const hue = (hueBase + d.h * 200) % 360;
+      ctx.fillStyle = 'hsla(' + hue + ',100%,' + (62 + F.treb * 25) + '%,' + (0.32 + F.drive * 0.5) + ')';
+      ctx.beginPath(); ctx.arc(x, y, d.s * (1 + F.treb * 1.6), 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+
+    // 故障切片（高频触发）
+    if (F.treb > 0.42 && Math.random() < F.treb * 0.35) this.glitch = 0.16;
+    this.glitch = Math.max(0, this.glitch - dt * 1.1);
+    if (this.glitch > 0) {
+      const n = 3 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) {
+        const sy = Math.random() * H, sh = 4 + Math.random() * 40;
+        const dx = (Math.random() - 0.5) * 70 * this.glitch * 6;
+        try { ctx.drawImage(cv, 0, sy * DPR, cv.width, sh * DPR, dx, sy, W, sh); } catch (e) {}
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = this.glitch * 1.4;
+      ctx.fillStyle = 'rgba(255,0,90,0.20)'; ctx.fillRect(-14, 0, W, H);
+      ctx.fillStyle = 'rgba(0,220,255,0.20)'; ctx.fillRect(14, 0, W, H);
+      ctx.restore();
+    }
+
+    drawBg('screen', 0.16 + F.drive * 0.12);
+    postFX(0.72, 0.030);
+  }
+};
+
+/* ======================= 场景 2：极限运动相机 ======================= */
+const Action = {
+  name: '极限运动', sub: 'ACTION CAM · POV',
+  lines: [], blurs: [], roll: 0, shake: 0, dist: 0, speed: 0.35,
+  resize(w, h) {
+    const rnd = mulberry(77); this.lines = [];
+    for (let i = 0; i < 260; i++)
+      this.lines.push({ a: rnd() * TAU, r: 0.08 + rnd() * 0.95, s: 0.3 + rnd() * 1.4, h: rnd() });
+    this.blurs = [];
+    for (let i = 0; i < 22; i++)
+      this.blurs.push({ z: 0.2 + rnd() * 4, a: rnd() * TAU, sz: 0.05 + rnd() * 0.22, h: rnd() });
+  },
+  frame(t, dt, F) {
+    // 拖影：不清屏，用半透明覆盖形成运动模糊
+    ctx.fillStyle = 'rgba(4,7,12,' + (0.30 - F.drive * 0.20) + ')';
+    ctx.fillRect(0, 0, W, H);
+
+    this.speed = lerp(this.speed, 0.30 + F.drive * 3.4 + F.bass * 1.6, 1 - Math.exp(-dt / 0.35));
+    this.roll = lerp(this.roll, (F.treb - F.bass) * 0.34, 1 - Math.exp(-dt / 0.8));
+    this.shake = Math.max(this.shake * (1 - dt * 6), F.bass * F.bass * 16);
+    this.dist = lerp(this.dist, F.drive * 0.9, 1 - Math.exp(-dt / 0.4));
+
+    const cx = W / 2, cy = H / 2;
+    ctx.save();
+    ctx.translate(cx + (Math.random() - 0.5) * this.shake, cy + (Math.random() - 0.5) * this.shake);
+    ctx.rotate(this.roll * 0.5);
+    ctx.translate(-cx, -cy);
+
+    // 环境底色（地平线上下：天空冷、地面暖）
+    const hz = H * 0.5;
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(12,32,58,0.55)');
+    g.addColorStop(0.5, 'rgba(20,58,86,0.35)');
+    g.addColorStop(0.5, 'rgba(96,52,18,0.35)');
+    g.addColorStop(1, 'rgba(24,10,4,0.6)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // 径向速度线（鱼眼感：半径按幂次拉伸）
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const R = Math.hypot(W, H) * 0.72;
+    const nl = Math.floor(this.lines.length * dens());
+    for (let i = 0; i < nl; i++) {
+      const L = this.lines[i];
+      L.r += dt * this.speed * (0.32 + L.s * 0.5);
+      if (L.r > 1.35) { L.r = 0.03 + Math.random() * 0.06; L.a = Math.random() * TAU; }
+      const r0 = Math.pow(L.r, 1.7) * R;
+      const r1 = Math.pow(Math.min(1.35, L.r + 0.05 + this.speed * 0.09), 1.7) * R;
+      const ca = Math.cos(L.a), sa = Math.sin(L.a);
+      const hue = 186 + F.pitchNorm * 120 + L.h * 40;
+      const a = clamp((L.r - 0.02) * 0.9, 0, 1) * (0.18 + F.drive * 0.75);
+      glowLine([[cx + ca * r0, cy + sa * r0 * 0.86], [cx + ca * r1, cy + sa * r1 * 0.86]],
+               'hsla(' + hue + ',100%,72%,' + a + ')', 1 + L.s * 2.1, 12, 1);
+    }
+    ctx.restore();
+
+    // 透视地面（强速度感）
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    this.zOff = (this.zOff || 0) + dt * this.speed * 1.5;
+    for (let i = 0; i < 16; i++) {
+      const f = (i + (this.zOff % 1)) / 16;
+      const zz = 1 / (0.03 + f * f * 1.7);
+      const y = hz + zz * 7;
+      if (y > H + 30) continue;
+      glowLine([[0, y], [W, y]], 'rgba(255,150,60,' + (0.30 * (1 - f * 0.7)) + ')', 1.5, 10, 1);
+    }
+    for (let i = -9; i <= 9; i++) {
+      glowLine([[cx, hz], [cx + i * (W / 7) * 1.4, H + 90]],
+               'rgba(90,220,255,' + (0.16 + F.drive * 0.28) + ')', 1.2, 8, 1);
+    }
+    ctx.restore();
+
+    // 前景掠影（大块模糊物体飞过）
+    ctx.save();
+    const nb = Math.floor(this.blurs.length * dens());
+    for (let i = 0; i < nb; i++) {
+      const b = this.blurs[i];
+      b.z -= dt * this.speed * 1.25;
+      if (b.z < 0.06) { b.z = 3.4 + Math.random() * 2.4; b.a = Math.random() * TAU; b.h = Math.random(); }
+      const sc = 1 / b.z;
+      const rr = Math.min(W, H) * b.sz * sc;
+      const px = cx + Math.cos(b.a) * rr * 1.5, py = cy + Math.sin(b.a) * rr * 1.1;
+      if (px < -rr * 2 || px > W + rr * 2) continue;
+      ctx.globalAlpha = clamp((3.9 - b.z) * 0.20, 0, 0.42);
+      ctx.filter = 'blur(' + (2 + sc * 5).toFixed(1) + 'px)';
+      radial(px, py, rr, 'hsla(' + (26 + b.h * 40) + ',80%,' + (28 + F.treb * 30) + '%,0.9)',
+             'hsla(' + (200 + b.h * 60) + ',70%,20%,0)');
+      ctx.filter = 'none';
+    }
+    ctx.restore();
+    ctx.restore();  // 结束抖动变换
+
+    // 节拍：白闪
+    if (F.beat) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = 'rgba(120,200,255,' + (0.10 + F.pulse * 0.16) + ')';
+      ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+
+    // GoPro 风格 HUD
+    ctx.save();
+    ctx.font = '600 12px ui-monospace,Menlo,Consolas,monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.textAlign = 'left';
+    const kmh = Math.round(18 + this.speed * 96);
+    ctx.fillText(kmh + ' KM/H', 34, 44);
+    ctx.fillText('G-FORCE ' + (1 + F.bass * 3.4).toFixed(2) + 'G', 34, 64);
+    // REC 红点
+    const on = (Math.floor(t * 2) % 2) === 0;
+    ctx.beginPath(); ctx.arc(W - 42, 40, 6, 0, TAU);
+    ctx.fillStyle = on ? '#ff2d4f' : 'rgba(255,45,79,0.28)'; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.textAlign = 'right';
+    ctx.fillText('REC', W - 56, 44);
+    // 十字准星
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, cy); ctx.lineTo(cx - 5, cy);
+    ctx.moveTo(cx + 5, cy);  ctx.lineTo(cx + 16, cy);
+    ctx.moveTo(cx, cy - 16); ctx.lineTo(cx, cy - 5);
+    ctx.moveTo(cx, cy + 5);  ctx.lineTo(cx, cy + 16);
+    ctx.stroke();
+    ctx.restore();
+
+    drawBg('overlay', 0.18);
+    // 广角暗角 + 桶形边框
+    const vg = ctx.createRadialGradient(cx, cy, Math.min(W, H) * 0.30, cx, cy, Math.hypot(W, H) * 0.62);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.80)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    postFX(0, 0.026);
+  }
+};
+
+/* ======================= 场景 3：无人机神之视线 ======================= */
+const Drone = {
+  name: '神之视线', sub: 'DRONE GOD VIEW',
+  camZ: 0, camY: 3.2, NX: 46, NZ: 44, clouds: [], birds: [],
+  resize(w, h) {
+    const rnd = mulberry(90210); this.clouds = [];
+    for (let i = 0; i < 26; i++)
+      this.clouds.push({ x: rnd(), z: rnd(), r: 0.10 + rnd() * 0.28, sp: 0.004 + rnd() * 0.02, h: rnd() });
+    this.birds = [];
+    for (let i = 0; i < 34; i++)
+      this.birds.push({ x: (rnd() - 0.5) * 60, y: 0.5 + rnd() * 3, z: rnd() * 60, sp: 0.4 + rnd() * 1.2 });
+  },
+  frame(t, dt, F) {
+    // 天空：高度越高越冷
+    const up = clamp((this.camY - 2.0) / 6.5, 0, 1);
+    bgGradient([
+      [0, 'rgb(' + Math.round(6 + up * 4) + ',' + Math.round(12 + up * 16) + ',' + Math.round(38 + up * 46) + ')'],
+      [0.45, 'rgb(' + Math.round(24 + up * 20) + ',' + Math.round(52 + up * 40) + ',' + Math.round(92 + up * 40) + ')'],
+      [0.52, 'rgb(' + Math.round(120 + F.treb * 60) + ',' + Math.round(140 + F.treb * 50) + ',170)'],
+      [1, 'rgb(10,20,18)']
+    ]);
+
+    // 低角度太阳（随高频泛光）
+    const sx = W * (0.5 + 0.30 * Math.sin(t * 0.06)), sy = H * 0.40;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    radial(sx, sy, Math.min(W, H) * (0.30 + F.treb * 0.30),
+           'rgba(255,226,160,' + (0.26 + F.treb * 0.34) + ')', 'rgba(255,180,90,0)');
+    ctx.restore();
+
+    // 音高 → 飞行高度；音量 → 速度
+    this.camY = lerp(this.camY, 2.0 + F.pitchNorm * 7.2 + F.bass * 1.6, 1 - Math.exp(-dt / 1.1));
+    const spd = 2.0 + F.drive * 22 + F.bass * 8;
+    this.camZ += dt * spd;
+
+    const focal = Math.min(W, H) * (0.86 + F.pitchNorm * 0.30);
+    const hz = H * 0.44;
+    const SP = 1.35, amp = 2.9;
+    const terrainH = (x, z) => fbm(x * 0.10, z * 0.10, 4) * amp + fbm(x * 0.31, z * 0.31, 2) * 0.55;
+
+    // 绘制线框地形：先算投影点
+    const NX = this.NX, NZ = this.NZ;
+    const zBase = Math.floor(this.camZ / SP);
+    const pts = [];
+    for (let iz = 0; iz <= NZ; iz++) {
+      const row = [];
+      const wz = (zBase + iz) * SP;
+      const dz = wz - this.camZ;
+      for (let ix = 0; ix <= NX; ix++) {
+        const wx = (ix - NX / 2) * SP;
+        if (dz < 0.7) { row.push(null); continue; }
+        const hgt = terrainH(wx, wz);
+        const sxp = W / 2 + (wx / dz) * focal;
+        const syp = hz + ((this.camY - hgt) / dz) * focal;
+        row.push([sxp, syp, dz, hgt]);
+      }
+      pts.push(row);
+    }
+
+    // 纵向线
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let ix = 0; ix <= NX; ix += 2) {
+      const seg = [];
+      for (let iz = 0; iz <= NZ; iz++) { const p = pts[iz][ix]; if (p) seg.push([p[0], p[1]]); }
+      if (seg.length > 1) {
+        const d = pts[NZ][ix] ? pts[NZ][ix][2] : 10;
+        neonLine(seg, 'hsla(' + (168 + F.pitchNorm * 60) + ',70%,' + (46 + F.drive * 26) + '%,' +
+                 (0.42 * clamp(3.2 / d, 0.05, 1)) + ')', 1, 1);
+      }
+    }
+    // 横向线（越近越亮，形成"飞来"的层次）
+    for (let iz = 0; iz <= NZ; iz += 1) {
+      const seg = [];
+      let hsum = 0, cnt = 0;
+      for (let ix = 0; ix <= NX; ix++) {
+        const p = pts[iz][ix]; if (!p) continue;
+        seg.push([p[0], p[1]]); hsum += p[3]; cnt++;
+      }
+      if (seg.length < 2) continue;
+      const p0 = pts[iz][Math.floor(NX / 2)];
+      const d = p0 ? p0[2] : 10;
+      const hh = cnt ? hsum / cnt / (amp + 0.6) : 0.5;
+      const fog = clamp(3.4 / (d + 1.2), 0.04, 1);
+      const hue = 150 + hh * 110 + F.pitchNorm * 40;
+      neonLine(seg, 'hsla(' + hue + ',78%,' + (44 + hh * 30 + F.treb * 18) + '%,' + (0.55 * fog) + ')',
+               1 + fog * 1.6, 1, 3.4);
+    }
+    ctx.restore();
+
+    // 云层：在相机与地形之间飘
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    const nc = Math.floor(this.clouds.length * dens());
+    for (let i = 0; i < nc; i++) {
+      const c = this.clouds[i];
+      c.x += (c.sp * 0.35 + F.mid * 0.05) * dt;
+      if (c.x > 1.3) c.x = -0.3;
+      const px = c.x * W, py = H * (0.16 + c.h * 0.30) + Math.sin(t * 0.2 + c.h * 9) * 8;
+      const rr = Math.min(W, H) * c.r * (0.7 + F.drive * 0.35);
+      ctx.globalAlpha = 0.10 + F.mid * 0.16;
+      radial(px, py, rr, 'rgba(255,255,255,0.55)', 'rgba(200,225,255,0)');
+    }
+    ctx.restore();
+
+    // 鸟群（高音激活）
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    this.birds.forEach(b => {
+      b.z -= dt * (1.4 + b.sp + F.drive * 8);
+      if (b.z < 0.6) { b.z = 55 + Math.random() * 18; b.x = (Math.random() - 0.5) * 60; }
+      const dz = b.z;
+      const px = W / 2 + (b.x / dz) * focal;
+      const py = hz + ((this.camY - b.y) / dz) * focal;
+      if (px < -20 || px > W + 20 || py < -20 || py > H + 20) return;
+      const a = clamp(3.0 / dz, 0, 1) * (0.30 + F.treb * 0.6);
+      ctx.fillStyle = 'rgba(255,240,210,' + a + ')';
+      const s = clamp(26 / dz, 0.6, 5) * (1 + F.treb);
+      ctx.beginPath(); ctx.ellipse(px, py, s, s * 0.32, Math.sin(t * 3 + b.x) * 0.4, 0, TAU); ctx.fill();
+    });
+    ctx.restore();
+
+    // 无人机 HUD
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.30)'; ctx.lineWidth = 1;
+    const bx = W / 2, by = H / 2;
+    ctx.strokeRect(bx - 56, by - 42, 112, 84);
+    ctx.beginPath();
+    ctx.moveTo(bx - 78, by); ctx.lineTo(bx - 60, by);
+    ctx.moveTo(bx + 60, by); ctx.lineTo(bx + 78, by);
+    ctx.stroke();
+    ctx.font = '600 11px ui-monospace,Menlo,Consolas,monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.76)'; ctx.textAlign = 'left';
+    ctx.fillText('ALT ' + (this.camY * 34 + 40).toFixed(0) + ' M', 34, 40);
+    ctx.fillText('SPD ' + (spd * 2.4).toFixed(0) + ' KM/H', 34, 58);
+    ctx.fillStyle = 'rgba(120,255,190,0.9)';
+    ctx.fillText('PITCH ' + (F.pitchHz > 0 ? F.pitchHz.toFixed(0) + 'HZ' : '--'), 34, 76);
+    ctx.restore();
+
+    drawBg('overlay', 0.20);
+    postFX(0.55, 0.022);
+  }
+};
+
+/* ======================= 场景 4：宇宙星河 ======================= */
+const Cosmos = {
+  name: '宇宙星河', sub: 'COSMIC NEBULA',
+  stars: [], neb: [], bigs: [], dust: [], meteors: [], rot: 0,
+  resize(w, h) {
+    const rnd = mulberry(31415); this.stars = [];
+    for (let i = 0; i < 1100; i++)
+      this.stars.push({ x: (rnd() - 0.5) * 90, y: (rnd() - 0.5) * 60, z: rnd() * 100 + 1,
+                        c: rnd(), s: 0.4 + rnd() * 1.4 });
+    this.neb = [];
+    for (let i = 0; i < 7; i++)
+      this.neb.push({ h: rnd(), o: rnd() * TAU, rad: 0.7 + rnd() * 1.5, sp: 0.02 + rnd() * 0.06,
+                      hue: [290, 200, 335, 255, 40, 175, 220][i % 7], ph: rnd() * 100 });
+    this.bigs = [];
+    for (let i = 0; i < 16; i++)
+      this.bigs.push({ x: (rnd() - 0.5) * 60, y: (rnd() - 0.5) * 40, z: 12 + rnd() * 70,
+                       hue: rnd() * 360, ph: rnd() * 10 });
+    this.dust = [];
+    for (let i = 0; i < 420; i++)
+      this.dust.push({ a: rnd() * TAU, r: rnd(), sp: 0.05 + rnd() * 0.3, z: 6 + rnd() * 40, h: rnd() });
+    this.meteors = [];
+  },
+  frame(t, dt, F) {
+    bgGradient([[0, '#04030c'], [0.5, '#080617'], [1, '#02020a']]);
+
+    const cx = W / 2, cy = H / 2;
+    const focal = Math.min(W, H) * 0.95;
+    const spd = 3.2 + F.drive * 46 + F.bass * 22;
+    this.rot += dt * (0.02 + F.mid * 0.24);
+
+    // 星云（在星星后面，缓慢漂移 + 低频呼吸）
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    this.neb.forEach(n => {
+      n.o += dt * n.sp * 0.10;
+      const rr = Math.min(W, H) * n.rad * (0.42 + F.bass * 0.30 + noise2(n.ph, t * 0.05) * 0.12);
+      const px = cx + Math.cos(n.o) * W * 0.30 + Math.sin(t * 0.07 + n.ph) * 30;
+      const py = cy + Math.sin(n.o * 1.3) * H * 0.26 + Math.cos(t * 0.05 + n.ph) * 26;
+      ctx.globalAlpha = 0.16 + F.energy * 0.26;
+      const g = ctx.createRadialGradient(px, py, 0, px, py, rr);
+      const L = 52 + F.drive * 22;
+      g.addColorStop(0,   'hsla(' + n.hue + ',95%,' + L + '%,0.42)');
+      g.addColorStop(0.42,'hsla(' + (n.hue + 26) + ',90%,' + (L - 14) + '%,0.20)');
+      g.addColorStop(1,   'hsla(' + (n.hue + 50) + ',85%,30%,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, rr, 0, TAU); ctx.fill();
+    });
+    ctx.restore();
+
+    // 星尘环带（绕中心旋转的粒子流）
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const nd = Math.floor(this.dust.length * dens());
+    for (let i = 0; i < nd; i++) {
+      const d = this.dust[i];
+      d.a += dt * (0.10 + d.sp * 0.20 + F.drive * 0.55) * (d.h > 0.5 ? 1 : -1);
+      d.z -= dt * spd * 0.10;
+      if (d.z < 1.2) d.z = 46 + Math.random() * 10;
+      const rr = (d.r * 0.85 + 0.15) * Math.min(W, H) * 0.62;
+      const px = cx + Math.cos(d.a + this.rot) * rr / (d.z * 0.10 + 1) * 1.15;
+      const py = cy + Math.sin(d.a + this.rot) * rr / (d.z * 0.10 + 1) * 0.62;
+      const a = clamp(1 - d.z / 50, 0, 1) * (0.20 + F.treb * 0.5);
+      ctx.fillStyle = 'hsla(' + (200 + d.h * 140) + ',100%,' + (66 + F.treb * 26) + '%,' + a + ')';
+      ctx.beginPath(); ctx.arc(px, py, 0.7 + F.treb * 1.6, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+
+    // 星场
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const ns = Math.floor(this.stars.length * dens());
+    for (let i = 0; i < ns; i++) {
+      const s = this.stars[i];
+      s.z -= dt * spd * (0.4 + s.s * 0.4);
+      if (s.z < 0.6) { s.z = 100; s.x = (Math.random() - 0.5) * 90; s.y = (Math.random() - 0.5) * 60; }
+      const k = focal / s.z;
+      const px = cx + s.x * k, py = cy + s.y * k;
+      if (px < 0 || px > W || py < 0 || py > H) continue;
+      const bright = clamp(1 - s.z / 100, 0, 1);
+      const tw = 0.55 + 0.45 * Math.sin(t * (1.4 + s.c * 3) + s.c * 20);
+      const a = bright * tw * (0.42 + F.drive * 0.55);
+      const size = s.s * bright * (1 + F.treb * 1.5);
+      ctx.fillStyle = 'hsla(' + (200 + s.c * 100) + ',60%,92%,' + a + ')';
+      ctx.beginPath(); ctx.arc(px, py, size, 0, TAU); ctx.fill();
+      // 拖尾（高速时）
+      if (spd > 16) {
+        const k2 = focal / (s.z + spd * dt * 2.6);
+        ctx.strokeStyle = 'hsla(' + (200 + s.c * 100) + ',60%,88%,' + (a * 0.5) + ')';
+        ctx.lineWidth = size * 0.8; ctx.beginPath();
+        ctx.moveTo(px, py); ctx.lineTo(cx + s.x * k2, cy + s.y * k2); ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 亮星（十字光芒）
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    this.bigs.forEach(b => {
+      b.z -= dt * spd * 0.5;
+      if (b.z < 1) { b.z = 80; b.x = (Math.random() - 0.5) * 60; b.y = (Math.random() - 0.5) * 40; }
+      const k = focal / b.z;
+      const px = cx + b.x * k, py = cy + b.y * k;
+      const br = clamp(1 - b.z / 80, 0, 1);
+      const puls = 0.62 + 0.38 * Math.sin(t * 1.1 + b.ph) + F.treb * 0.55;
+      const R = (5 + br * 26) * puls;
+      radial(px, py, R * 2.4, 'hsla(' + b.hue + ',100%,80%,' + (0.30 * br * puls) + ')', 'hsla(' + b.hue + ',100%,60%,0)');
+      glowLine([[px - R, py], [px + R, py]], 'hsla(' + b.hue + ',100%,88%,' + (0.52 * br * puls) + ')', 1.1, 16, 1);
+      glowLine([[px, py - R * 0.72], [px, py + R * 0.72]], 'hsla(' + b.hue + ',100%,88%,' + (0.40 * br * puls) + ')', 1.1, 16, 1);
+      radial(px, py, R * 0.28, 'rgba(255,255,255,' + (0.85 * br) + ')', 'rgba(255,255,255,0)');
+    });
+    ctx.restore();
+
+    // 中心黑洞（低频驱动吸积盘）
+    const bhR = Math.min(W, H) * (0.055 + F.bass * 0.075);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {
+      const rr = bhR * (1.6 + i * 0.85) * (1 + F.bass * 0.35);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.rot * (1 + i * 0.6) + t * 0.10);
+      ctx.scale(1, 0.30);
+      const g = ctx.createRadialGradient(0, 0, bhR * 0.9, 0, 0, rr);
+      g.addColorStop(0, 'rgba(255,190,90,' + (0.30 - i * 0.07) + ')');
+      g.addColorStop(0.55, 'rgba(255,110,190,' + (0.16 - i * 0.04) + ')');
+      g.addColorStop(1, 'rgba(90,140,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rr, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(cx, cy, bhR, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,210,140,' + (0.5 + F.bass * 0.45) + ')';
+    ctx.lineWidth = 1.6; ctx.shadowColor = 'rgba(255,180,90,0.9)'; ctx.shadowBlur = 26 * G.glow;
+    ctx.beginPath(); ctx.arc(cx, cy, bhR * 1.06, 0, TAU); ctx.stroke();
+    ctx.restore();
+
+    // 流星（高频/节拍触发）
+    if ((F.beat && Math.random() < 0.55) || Math.random() < F.treb * 0.02)
+      this.meteors.push({ x: Math.random() * W, y: Math.random() * H * 0.6,
+                          vx: 420 + Math.random() * 700, vy: 200 + Math.random() * 380, life: 1 });
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    this.meteors = this.meteors.filter(m => {
+      m.x += m.vx * dt; m.y += m.vy * dt; m.life -= dt * 0.85;
+      if (m.life <= 0) return false;
+      const L = 60 + F.drive * 90;
+      const nx = m.vx / Math.hypot(m.vx, m.vy), ny = m.vy / Math.hypot(m.vx, m.vy);
+      glowLine([[m.x, m.y], [m.x - nx * L, m.y - ny * L]],
+               'rgba(255,255,255,' + (m.life * 0.85) + ')', 2, 16, 1);
+      return true;
+    });
+    ctx.restore();
+
+    drawBg('screen', 0.22 + F.drive * 0.14);
+    postFX(0.60, 0.020);
+  }
+};
+
+/* ---------------------- 3. 场景注册与调度 ---------------------- */
+const SCENES = [Cyber, Action, Drone, Cosmos];
+let cur = 0;
+
+function setScene(i, announce) {
+  cur = ((i % SCENES.length) + SCENES.length) % SCENES.length;
+  SCENES.forEach(s => s.resize && s.resize(W, H));
+  document.querySelectorAll('.sbtn').forEach(b =>
+    b.classList.toggle('on', +b.dataset.i === cur));
+  const tt = document.getElementById('title');
+  tt.querySelector('.n').textContent = SCENES[cur].name;
+  tt.querySelector('.d').textContent = SCENES[cur].sub;
+  tt.classList.add('show');
+  clearTimeout(tt._tm);
+  tt._tm = setTimeout(() => tt.classList.remove('show'), 2100);
+  if (announce !== false) toast('风格：' + SCENES[cur].name);
+}
+
+/* ---------------------- 4. 小说文字层 ---------------------- */
+const Novel = {
+  lines: [], idx: 0, last: 0, on: false, el: null,
+  load(text) {
+    const raw = text.replace(/\r/g, '').split(/[\n]+/).join('§');
+    const parts = raw.split(/[。！？；…\n§]/).map(s => s.trim()).filter(s => s.length > 1);
+    this.lines = parts.length ? parts : [text.slice(0, 60)];
+    this.idx = -1; this.on = true; this.next();
+    toast('已载入小说：' + this.lines.length + ' 句 · N 键换下一句');
+  },
+  next() {
+    if (!this.lines.length) return;
+    this.idx = (this.idx + 1) % this.lines.length;
+    const el = document.getElementById('novel').querySelector('.line');
+    el.classList.remove('in');
+    setTimeout(() => { el.textContent = this.lines[this.idx]; el.classList.add('in'); }, 260);
+    this.last = performance.now() / 1000;
+  },
+  tick(t) {
+    if (!this.on || !this.lines.length) return;
+    // 声音越响推进越快；完全安静也按 8 秒慢慢翻页
+    const wait = 8.5 - clamp(Audio.vol * 12, 0, 6.5);
+    if (t - this.last > wait) this.next();
+  }
+};
+
+/* ---------------------- 5. UI 绑定 ---------------------- */
+const $ = id => document.getElementById(id);
+let toastTm = null;
+function toast(msg) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTm);
+  toastTm = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function startMic() {
+  Audio.useMic().then(() => {
+    $('bMic').classList.add('on');
+    $('bMic').textContent = '🎤 麦克风已开启';
+    $('hud').classList.add('show');
+    toast('麦克风已接入 · 说点什么试试');
+  }).catch(err => {
+    toast('麦克风被拒绝或不可用：' + (err && err.name ? err.name : '未知错误'));
+  });
+}
+
+async function startFile(url, label) {
+  try {
+    await Audio.useFile(url, label);
+    $('hud').classList.add('show');
+    toast('正在播放：' + label);
+  } catch (e) {
+    toast('无法播放该音频：' + (e && e.message ? e.message : e));
+  }
+}
+
+$('bMic').onclick = startMic;
+$('gMic').onclick = () => { $('gate').classList.add('hidden'); startMic(); };
+$('bStop').onclick = () => {
+  Audio.stopSource();
+  $('bMic').classList.remove('on');
+  $('bMic').textContent = '🎤 开启麦克风';
+  toast('已停止音源 · 画面交由噪声场继续演化');
+};
+$('bFile').onclick = () => {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'audio/*';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0];
+    if (f) startFile(URL.createObjectURL(f), f.name);
+  };
+  inp.click();
+};
+// 示例：优先用同目录下 mp3-to-piano 生成的钢琴曲
+const DEMO_CANDIDATES = [
+  '比我幸福_piano_clean.mp3', '比我幸福_piano.mp3', '比我幸福_piano_snapped.mp3'
+];
+$('bDemo').onclick = () => { $('gate').classList.add('hidden'); tryDemo(0); };
+$('gDemo').onclick = () => { $('gate').classList.add('hidden'); tryDemo(0); };
+function tryDemo(i) {
+  if (i >= DEMO_CANDIDATES.length) { toast('没找到示例音频，请用「选择音频文件」'); return; }
+  const url = encodeURIComponent(DEMO_CANDIDATES[i]);
+  fetch(url, { method: 'HEAD' }).then(r => {
+    if (r.ok) startFile(url, DEMO_CANDIDATES[i].replace('.mp3', ''));
+    else tryDemo(i + 1);
+  }).catch(() => tryDemo(i + 1));
+}
+
+$('bAuto').onclick = () => {
+  G.auto = !G.auto; G.autoT = 0;
+  $('bAuto').classList.toggle('on', G.auto);
+  $('bAuto').innerHTML = '🔄 自动巡演：' + (G.auto ? '开（30s）' : '关') + '<span class="k">A</span>';
+  toast(G.auto ? '自动巡演开启 · 每 30 秒换一种风格' : '自动巡演关闭');
+};
+document.querySelectorAll('.sbtn').forEach(b => b.onclick = () => setScene(+b.dataset.i));
+
+function bindSlider(id, labId, key, fmt) {
+  const r = $(id), l = $(labId);
+  const upd = () => { G[key] = +r.value; l.textContent = fmt(+r.value); };
+  r.oninput = upd; upd();
+}
+bindSlider('rGain',   'lGain',   'gain',   v => v.toFixed(2) + '×');
+bindSlider('rSmooth', 'lSmooth', 'smooth', v => v.toFixed(2));
+bindSlider('rGlow',   'lGlow',   'glow',   v => v.toFixed(2));
+bindSlider('rDens',   'lDens',   'dens',   v => v.toFixed(2));
+
+$('bNovel').onclick = () => {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.txt,text/plain';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const fr = new FileReader();
+    fr.onload = () => Novel.load(String(fr.result || ''));
+    fr.readAsText(f, 'utf-8');
+  };
+  inp.click();
+};
+$('bImg').onclick = () => {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    loadImg(URL.createObjectURL(f));
+  };
+  inp.click();
+};
+$('bClearImg').onclick = () => { bgImg = null; toast('已清除背景图'); };
+function loadImg(src) {
+  const im = new Image();
+  im.onload = () => { bgImg = im; toast('背景图已叠加'); };
+  im.onerror = () => toast('图片载入失败');
+  im.src = src;
+}
+
+$('bFull').onclick = () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen &&
+    document.documentElement.requestFullscreen();
+  else document.exitFullscreen && document.exitFullscreen();
+};
+$('bHideUI').onclick = () => toggleUI();
+function toggleUI() {
+  const ui = $('ui'), hud = $('hud');
+  const hide = ui.style.display !== 'none';
+  ui.style.display = hide ? 'none' : '';
+  hud.style.display = hide ? 'none' : '';
+  if (!hide) toast('界面已隐藏 · 按 H 恢复');
+}
+$('bShot').onclick = () => {
+  const a = document.createElement('a');
+  a.download = 'sound-canvas-' + SCENES[cur].name + '-' + Date.now() + '.png';
+  a.href = cv.toDataURL('image/png');
+  a.click();
+  toast('已保存当前帧');
+};
+
+// 快捷键
+window.addEventListener('keydown', e => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '4') setScene(+k - 1);
+  else if (k === 'f') $('bFull').click();
+  else if (k === 'h') toggleUI();
+  else if (k === 'n') Novel.next();
+  else if (k === 'a') $('bAuto').click();
+  else if (k === ' ') { e.preventDefault(); G.frozen = !G.frozen; toast(G.frozen ? '已冻结演化' : '恢复演化'); }
+});
+
+// 拖放：音频 / 图片 / 小说
+const dropEl = $('drop');
+window.addEventListener('dragover', e => { e.preventDefault(); dropEl.classList.add('show'); });
+window.addEventListener('dragleave', e => {
+  if (e.relatedTarget === null) dropEl.classList.remove('show');
+});
+window.addEventListener('drop', e => {
+  e.preventDefault(); dropEl.classList.remove('show');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f) return;
+  $('gate').classList.add('hidden');
+  if (/^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name))
+    startFile(URL.createObjectURL(f), f.name);
+  else if (/^image\//.test(f.type)) loadImg(URL.createObjectURL(f));
+  else if (/\.(txt|md)$/i.test(f.name)) {
+    const fr = new FileReader();
+    fr.onload = () => Novel.load(String(fr.result || ''));
+    fr.readAsText(f, 'utf-8');
+  } else toast('不支持的文件类型：' + f.name);
+});
+
+/* ---------------------- 6. 主循环 ---------------------- */
+let lastT = performance.now() / 1000;
+let fpsAcc = 0, fpsN = 0;
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const t = now / 1000;
+  let dt = Math.min(0.05, t - lastT);
+  lastT = t;
+  if (G.frozen) dt = 0;
+
+  // 每秒测一次帧率，动态调密度
+  if (dt > 0) {
+    fpsAcc += dt; fpsN++;
+    if (fpsAcc >= 1) {
+      const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
+      if (fps < 38) perfDens = Math.max(0.42, perfDens - 0.13);
+      else if (fps > 55) perfDens = Math.min(1, perfDens + 0.06);
+    }
+  }
+
+  // 自动巡演
+  if (G.auto) { G.autoT += dt; if (G.autoT > 30) { G.autoT = 0; setScene(cur + 1, false); } }
+
+  Audio.update(t, dt, G.gain, G.smooth);
+
+  // 合成"幽灵信号"：安静时的缓慢自主演化，保证永不静止
+  const idleVol  = 0.055 + 0.045 * Math.sin(t * 0.11) + 0.030 * Math.sin(t * 0.037 + 1.3);
+  const idleBass = 0.10 + 0.10 * noise2(t * 0.09, 3.1);
+  const idleMid  = 0.10 + 0.13 * noise2(1.7, t * 0.13);
+  const idleTreb = 0.07 + 0.11 * noise2(t * 0.21, 8.4);
+  const v = Audio.voice;
+  const F = {
+    t, dt,
+    vol:    Math.max(Audio.vol,  idleVol  * (1 - v * 0.55)),
+    bass:   Math.max(Audio.bass, idleBass * (1 - v * 0.55)),
+    mid:    Math.max(Audio.mid,  idleMid  * (1 - v * 0.55)),
+    treb:   Math.max(Audio.treb, idleTreb * (1 - v * 0.55)),
+    energy: 0, beat: Audio.beat, pulse: Audio.pulse,
+    pitchHz: Audio.pitchHz, pitchNorm: Audio.pitchNorm, note: Audio.note,
+    voice: v, drive: 0
+  };
+  // 无声时让音高也缓慢漂移，避免画面定死在一个色相
+  if (Audio.clarity <= 0.01)
+    F.pitchNorm = 0.30 + 0.34 * noise2(t * 0.05, 21.7);
+  F.energy = clamp(F.bass * 0.45 + F.mid * 0.35 + F.treb * 0.20, 0, 1);
+  F.drive  = clamp(F.vol * 0.55 + F.energy * 0.65, 0, 1);
+
+  SCENES[cur].frame(t, dt, F);
+  Novel.tick(t);
+
+  // HUD 数值
+  if (Audio.mode !== 'none' && $('hud').style.display !== 'none') {
+    const pct = x => Math.round(clamp(x, 0, 1) * 100) + '%';
+    $('bVol').style.width = pct(F.vol);   $('vVol').textContent  = pct(F.vol);
+    $('bBass').style.width = pct(F.bass); $('vBass').textContent = pct(F.bass);
+    $('bMid').style.width = pct(F.mid);   $('vMid').textContent  = pct(F.mid);
+    $('bTre').style.width = pct(F.treb);  $('vTre').textContent  = pct(F.treb);
+    $('hNote').textContent = Audio.pitchHz > 0 ? F.note : '—';
+    $('hHz').textContent = Audio.pitchHz > 0
+      ? Audio.pitchHz.toFixed(1) + ' Hz'
+      : (Audio.mode === 'mic' ? '在听…' : '播放中');
+  }
+}
+
+/* ---------------------- 7. 启动 ---------------------- */
+resize();
+setScene(0, false);
+requestAnimationFrame(frame);
+setTimeout(() => toast('提示：把 MP3 / 图片 / 小说 txt 直接拖进窗口也能用'), 1200);
+</script>
+</body>
+</html>
