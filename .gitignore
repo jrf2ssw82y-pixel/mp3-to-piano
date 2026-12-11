@@ -1,0 +1,21 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 虚拟环境
+venv/
+venv39/
+.venv/
+
+# 大体积音源与模型（用户自备，不入库）
+*.sf2
+*.sf3
+*.mid
+*.wav
+*.mp3
+
+# 调试产物
+_dbg.js
+*.dots.json
+临时*/
